@@ -17,6 +17,7 @@ export interface CustomerProfile {
   state: string;
   tier: CityTier;
   family: FamilyComposition;
+  monthlyIncome?: number; // gross monthly income in ₹ (optional; sizes the cover)
 }
 
 export interface UploadedPolicy {

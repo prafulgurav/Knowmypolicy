@@ -41,12 +41,22 @@ function profileBlock(
 ): string {
   const fam = FAMILY_LABELS[profile.family];
   const age = ageFromDob(profile.dateOfBirth);
+  const income =
+    profile.monthlyIncome && profile.monthlyIncome > 0
+      ? `Gross monthly income: ₹${profile.monthlyIncome.toLocaleString('en-IN')} (≈₹${((profile.monthlyIncome * 12) / 100000).toFixed(1)} lakh/year)`
+      : 'Gross monthly income: not provided';
   return [
     `Customer: ${profile.fullName || 'N/A'}`,
     `Date of birth: ${profile.dateOfBirth || 'N/A'}${age != null ? ` (age ~${age})` : ''}`,
     `Location: ${profile.city}, ${profile.state} — PIN ${profile.pincode} (${tierLabel(profile.tier)} city)`,
     `Family to cover: ${fam.label} (${fam.adults} adult(s), ${fam.children} child(ren))`,
-    `Our internal deterministic estimate of the right sum insured: ${formatLakhs(estimate.recommendedLakhs)} (range ${formatLakhs(estimate.minLakhs)}–${formatLakhs(estimate.maxLakhs)}). Treat this as a starting anchor; refine it using medical-inflation and city-cost reasoning.`,
+    income,
+    `Our internal deterministic estimate of the right sum insured: ${formatLakhs(estimate.recommendedLakhs)} (range ${formatLakhs(estimate.minLakhs)}–${formatLakhs(estimate.maxLakhs)}). Treat this as a starting anchor.`,
+    '',
+    'How to determine the RIGHT sum insured (do this explicitly):',
+    `1. Search for the typical cost of a MAJOR hospitalisation in ${profile.city} (major surgery / ICU / first-line cardiac or cancer treatment) at good private hospitals — this is the medical anchor.`,
+    '2. Size cover to absorb a bad year (complications / second event / months of treatment) plus ~14% medical inflation, scaled for family size and the primary member\'s age.',
+    '3. Cross-check against income: health cover should be at least ~50% of annual income (and up to ~1× for higher earners), and the premium should stay affordable (~5–6% of income). Recommend the HIGHER of the medical need and the income-based need, and explain which one drove the number.',
   ].join('\n');
 }
 

@@ -152,6 +152,24 @@ select:focus {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+.income-row {
+  display: flex;
+  align-items: stretch;
+}
+.income-prefix {
+  display: grid;
+  place-items: center;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-right: none;
+  border-radius: 10px 0 0 10px;
+  background: #f8fafc;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+.income-row input {
+  border-radius: 0 10px 10px 0;
+}
 .pin-status {
   font-size: 12px;
   min-height: 16px;

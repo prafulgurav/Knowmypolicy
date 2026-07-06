@@ -27,6 +27,7 @@ export default function PolicyForm({ onSubmit, disabled }: Props) {
   const [state, setState] = useState('');
   const [tier, setTier] = useState<CustomerProfile['tier']>('tier2');
   const [family, setFamily] = useState<FamilyComposition>('self_spouse');
+  const [income, setIncome] = useState(''); // digits only, ₹/month
   const [policy, setPolicy] = useState<UploadedPolicy | null>(null);
   const [pin, setPin] = useState<PinState>({ status: 'idle' });
   const [touched, setTouched] = useState(false);
@@ -76,11 +77,23 @@ export default function PolicyForm({ onSubmit, disabled }: Props) {
     e.preventDefault();
     setTouched(true);
     if (!valid) return;
+    const monthlyIncome = income ? Number(income) : undefined;
     onSubmit(
-      { fullName, dateOfBirth: dob, pincode, city, state, tier, family },
+      {
+        fullName,
+        dateOfBirth: dob,
+        pincode,
+        city,
+        state,
+        tier,
+        family,
+        monthlyIncome,
+      },
       policy
     );
   }
+
+  const incomeAnnualLakh = income ? (Number(income) * 12) / 100000 : 0;
 
   return (
     <form className="card card-pad" onSubmit={handleSubmit} noValidate>
@@ -156,6 +169,34 @@ export default function PolicyForm({ onSubmit, disabled }: Props) {
           {touched && !cityFilled && (
             <span className="pin-status err">
               Enter a PIN code or type your city.
+            </span>
+          )}
+        </div>
+
+        <div className="field full">
+          <label htmlFor="income">
+            Gross monthly income{' '}
+            <span className="hint">
+              — optional; helps size the right cover
+            </span>
+          </label>
+          <div className="income-row">
+            <span className="income-prefix">₹</span>
+            <input
+              id="income"
+              inputMode="numeric"
+              value={income ? Number(income).toLocaleString('en-IN') : ''}
+              onChange={(e) =>
+                setIncome(e.target.value.replace(/\D/g, '').slice(0, 9))
+              }
+              placeholder="e.g. 1,00,000 / month"
+              aria-label="Gross monthly income in rupees"
+            />
+          </div>
+          {incomeAnnualLakh > 0 && (
+            <span className="pin-status ok">
+              ≈ ₹{incomeAnnualLakh.toFixed(incomeAnnualLakh >= 10 ? 0 : 1)} lakh/year
+              — we’ll ensure your cover protects it
             </span>
           )}
         </div>

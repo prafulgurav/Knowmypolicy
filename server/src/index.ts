@@ -29,6 +29,9 @@ function validateProfile(body: unknown): CustomerProfile | { error: string } {
   const state = String(b.state ?? '').trim();
   const tier = String(b.tier ?? 'tier2') as CityTier;
   const family = String(b.family ?? '') as CustomerProfile['family'];
+  const rawIncome = Number(b.monthlyIncome ?? 0);
+  const monthlyIncome =
+    Number.isFinite(rawIncome) && rawIncome > 0 ? Math.round(rawIncome) : undefined;
 
   if (fullName.length < 2) return { error: 'Full name is required.' };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth))
@@ -38,7 +41,7 @@ function validateProfile(body: unknown): CustomerProfile | { error: string } {
   if (!TIERS.includes(tier)) return { error: 'Invalid city tier.' };
   if (!(family in FAMILY_LABELS)) return { error: 'Invalid family selection.' };
 
-  return { fullName, dateOfBirth, pincode, city, state, tier, family };
+  return { fullName, dateOfBirth, pincode, city, state, tier, family, monthlyIncome };
 }
 
 function validatePolicy(raw: unknown): UploadedPolicy | null {

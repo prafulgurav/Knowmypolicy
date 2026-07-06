@@ -31,9 +31,27 @@ Backend (Node + Express + TypeScript)   ← the Anthropic key lives ONLY here
 ## What it produces
 
 The customer provides: **Full name**, **Date of birth**, **PIN code** (city &
-state auto-populate; tier drives the cover estimate), **who to insure** (Self ·
-Self + Spouse · Self + Spouse + 1 Child · Self + Spouse + 2 Children), and
-optionally uploads their **existing policy** (PDF/image).
+state auto-populate; tier drives the cover estimate), **gross monthly income**
+(optional — sizes the cover), **who to insure** (Self · Self + Spouse · Self +
+Spouse + 1 Child · Self + Spouse + 2 Children), and optionally uploads their
+**existing policy** (PDF/image).
+
+### How the "right sum assured" is derived
+
+The recommendation is grounded in **what a serious hospitalisation costs in the
+customer's city**, cross-checked against income (`src/lib/sumAssured.ts` /
+`server/src/domain.ts`):
+
+1. **Medical need** — the typical all-in cost of one major hospitalisation
+   (major surgery / ICU / first-line cardiac or cancer care) in that city tier,
+   ×1.5 to absorb a bad year + ~14% medical inflation, scaled for family size
+   and the primary member's age.
+2. **Income need** — health cover should be ≥ ~50% of annual income (more for
+   high earners) so a long illness doesn't erode savings.
+
+`recommended = round-to-band( max(medicalNeed, incomeNeed) )`, and the report
+explains which factor drove the number. With live analysis, Claude searches the
+customer's specific city's treatment costs to refine it further.
 
 **1. If a policy IS uploaded — a full review**
 - The **right sum insured** and whether the current cover is **adequate /
