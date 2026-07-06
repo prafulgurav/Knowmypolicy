@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   AnalysisResult,
   CustomerProfile,
@@ -6,11 +6,18 @@ import type {
   UploadedPolicy,
 } from '@/types';
 import { estimateSumAssured } from '@/lib/sumAssured';
-import { analyze, hasApiKey } from '@/lib/gemini';
 import { buildOfflineRecommendation } from '@/lib/offline';
+import {
+  analyze,
+  getAnalysis,
+  getHealth,
+  listAnalyses,
+  type HistoryItem,
+} from '@/lib/api';
 import PolicyForm from '@/components/PolicyForm';
 import Results from '@/components/Results';
 import Loader from '@/components/Loader';
+import HistoryPanel from '@/components/HistoryPanel';
 
 type View =
   | { stage: 'form' }
@@ -26,6 +33,17 @@ type View =
 export default function App() {
   const [view, setView] = useState<View>({ stage: 'form' });
   const [name, setName] = useState('');
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+
+  async function refreshHistory() {
+    setHistory(await listAnalyses());
+  }
+
+  useEffect(() => {
+    getHealth().then((h) => setAiConfigured(h.aiConfigured));
+    refreshHistory();
+  }, []);
 
   async function handleSubmit(
     profile: CustomerProfile,
@@ -34,13 +52,13 @@ export default function App() {
     setName(profile.fullName);
     const estimate = estimateSumAssured(profile);
 
-    // No key: give an immediate transparent offline recommendation.
-    if (!hasApiKey) {
+    // Backend has no AI key: instant transparent offline recommendation.
+    if (aiConfigured === false) {
       if (policy) {
         setView({
           stage: 'error',
           message:
-            'Reviewing an uploaded policy needs a Gemini API key. Add GEMINI_API_KEY to .env.local and restart, or continue without uploading for an offline recommendation.',
+            'Reviewing an uploaded policy needs the backend configured with ANTHROPIC_API_KEY. Add it to server/.env and restart the server, or continue without uploading for an offline recommendation.',
         });
         return;
       }
@@ -55,17 +73,52 @@ export default function App() {
 
     setView({ stage: 'loading', reviewing: Boolean(policy) });
     try {
-      const { result, sources } = await analyze(profile, estimate, policy);
-      setView({ stage: 'result', result, sources, offline: false });
+      const data = await analyze(profile, policy);
+      if (data.error || !data.result) {
+        // Server reachable but AI not configured / failed — offline fallback.
+        if (!policy) {
+          setView({
+            stage: 'result',
+            result: buildOfflineRecommendation(profile, estimate),
+            sources: [],
+            offline: true,
+          });
+        } else {
+          setView({ stage: 'error', message: data.error ?? 'Analysis failed.' });
+        }
+        return;
+      }
+      setView({
+        stage: 'result',
+        result: data.result,
+        sources: data.sources ?? [],
+        offline: false,
+      });
+      refreshHistory();
     } catch (e) {
       setView({
         stage: 'error',
         message:
           e instanceof Error
             ? e.message
-            : 'Something went wrong while analysing. Please try again.',
+            : 'Could not reach the analysis service. Is the backend running?',
       });
     }
+  }
+
+  async function openHistory(id: number) {
+    const full = await getAnalysis(id);
+    if (!full) {
+      setView({ stage: 'error', message: 'That report could not be loaded.' });
+      return;
+    }
+    setName(full.profile.fullName);
+    setView({
+      stage: 'result',
+      result: full.result,
+      sources: full.sources,
+      offline: false,
+    });
   }
 
   return (
@@ -91,20 +144,26 @@ export default function App() {
               <h1>Get the right health cover — and the best policy for it.</h1>
               <p>
                 Tell us a few details (or upload your current policy). We’ll work
-                out the right sum insured for your family and, using live web
-                search, find the best Indian health-insurance plans — what’s
-                covered, what isn’t, and why.
+                out the right sum insured for your family and, using Claude with
+                live web search, find the best Indian health-insurance plans —
+                what’s covered, what isn’t, and why.
               </p>
             </section>
-            {!hasApiKey && (
+            {aiConfigured === false && (
               <div className="banner warn">
-                Running in <strong>offline mode</strong> — showing a transparent
-                estimate from curated data. Add a{' '}
-                <code>GEMINI_API_KEY</code> to <code>.env.local</code> to unlock
-                live premiums, tailored top-5 plans and uploaded-policy review.
+                Backend is running in <strong>offline mode</strong> — showing a
+                transparent estimate from curated data. Set{' '}
+                <code>ANTHROPIC_API_KEY</code> in <code>server/.env</code> to
+                unlock live premiums, a tailored top-5, and uploaded-policy
+                review.
               </div>
             )}
-            <PolicyForm onSubmit={handleSubmit} />
+            <div className="layout">
+              <div>
+                <PolicyForm onSubmit={handleSubmit} />
+              </div>
+              <HistoryPanel items={history} onOpen={openHistory} />
+            </div>
           </>
         )}
 
@@ -114,16 +173,19 @@ export default function App() {
           <>
             {view.offline && (
               <div className="banner warn">
-                Offline estimate (no API key). Premiums and a tailored top-5 need
-                a <code>GEMINI_API_KEY</code>.
+                Offline estimate (backend AI not configured). Premiums and a
+                tailored top-5 need <code>ANTHROPIC_API_KEY</code> on the server.
               </div>
             )}
             <div style={{ marginBottom: 16 }}>
               <button
                 className="btn-ghost"
-                onClick={() => setView({ stage: 'form' })}
+                onClick={() => {
+                  refreshHistory();
+                  setView({ stage: 'form' });
+                }}
               >
-                ← Start over
+                ← New analysis
               </button>
             </div>
             <Results
@@ -150,7 +212,7 @@ export default function App() {
       <footer className="site">
         KnowMyPolicy gives educational estimates, not financial advice. Always
         verify features and premiums on the insurer’s brochure and consult a
-        licensed advisor before buying. · Powered by Gemini with Google Search.
+        licensed advisor before buying. · Powered by Claude with web search.
       </footer>
     </div>
   );

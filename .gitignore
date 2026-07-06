@@ -13,3 +13,9 @@ yarn-debug.log*
 yarn-error.log*
 
 tsconfig.tsbuildinfo
+
+# runtime data (SQLite)
+data/
+*.db
+*.db-shm
+*.db-wal

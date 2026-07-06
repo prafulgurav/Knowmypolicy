@@ -22,12 +22,12 @@ export function buildOfflineRecommendation(
       )}–${formatLakhs(estimate.maxLakhs)})`,
       reasoning: `${estimate.reasons.join(' ')} This is an offline estimate for a ${tierLabel(
         profile.tier
-      )} location; add a Gemini API key to get live premiums and a tailored top-5.`,
+      )} location; configure ANTHROPIC_API_KEY on the backend to get live premiums and a tailored top-5.`,
     },
     topPolicies: TOP_INDIAN_POLICIES.slice(0, 5).map((p) => ({
       ...p,
       suggestedSumInsuredLakhs: String(estimate.recommendedLakhs),
-      approxAnnualPremium: 'Add an API key for a live premium estimate',
+      approxAnnualPremium: 'Configure the backend for a live premium estimate',
       whyRecommended: p.bestFor,
     })),
     howToChoose: [
