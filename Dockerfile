@@ -20,7 +20,9 @@ RUN npm run build
 FROM node:20-bookworm-slim AS api
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
-RUN npm ci
+# --ignore-scripts: this stage only compiles TypeScript (needs the type
+# packages, not better-sqlite3's native binary), so skip native install here.
+RUN npm ci --ignore-scripts
 COPY server/tsconfig.json ./
 COPY server/src ./src
 RUN npm run build
