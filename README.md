@@ -1,22 +1,52 @@
-# KnowMyPolicy — AI Health-Insurance Analyzer for India 🇮🇳🛡️
+# KnowMyPolicy — AI Insurance Analyzer for India 🇮🇳🛡️
 
 A full-stack app that helps Indian customers find the **right sum insured** and
-the **best health-insurance policy** for their family. The customer either
-uploads their existing policy or fills in a few details, and the app uses
-**Claude (`claude-opus-4-8`) with live web search** to produce a grounded,
-personalised report. Every report is saved so it can be reopened later.
+the **best insurance policy** for their family across the whole IRDAI-registered
+market (health & life). The customer either uploads their existing policy or
+fills in a few details, and the app uses **Claude (`claude-opus-4-8`) with live
+web search** to produce a grounded, personalised report — readable **in their
+own language** and shareable on **WhatsApp / email**. Every report is saved so
+it can be reopened later.
+
+It ships with a modern **landing page**, an **admin console** (RBAC) to manage
+the insurer directory, and a **monthly crawl job** that refreshes each insurer's
+plan catalogue (inclusions, exclusions, sum-insured options) from their website.
+
+## What's inside
+
+- **Landing page** — features, how-it-works, live stats and testimonials, with a
+  clear "Analyse my policy" / "I'm new to insurance" entry.
+- **Customer flow** — "Do you already have a policy?" → upload & review, or a
+  few questions (DOB, PIN code → city/state/tier, who to insure) → recommendation.
+- **Vernacular** — read the full AI report in Hindi, Marathi, Tamil, Telugu,
+  Bengali, Gujarati, Kannada, Malayalam or Punjabi (AI-translated on demand).
+- **Share** — one-tap WhatsApp / email / copy of a report summary.
+- **Admin console** (`/#/admin`, RBAC) — configure the insurer directory (name,
+  website, type), run the monthly crawl on demand, watch live progress, and see
+  last-run stats: websites crawled and plans catalogued.
+- **Monthly data pipeline** — seeded from the IRDAI health & life insurer
+  directories, then refreshed monthly via a cron job that discovers each
+  insurer's plans with Claude + web search.
 
 ## Architecture (UI · API · Database)
 
 ```
-Browser (React + Vite SPA)
+Browser (React + Vite SPA)  — landing · analyze · admin, hash-routed, i18n
    │  POST /api/analyze  (profile + optional policy file as base64)
+   │  POST /api/translate · GET /api/public/stats · /api/admin/* (bearer token)
    ▼
 Backend (Node + Express + TypeScript)   ← the Anthropic key lives ONLY here
    ├─ Claude claude-opus-4-8 + web_search tool   → grounded analysis + sources
    │   (reads the uploaded policy PDF/image as a native document/image block)
-   └─ SQLite (better-sqlite3)                     → saves every submission + report
+   ├─ Crawler (node-cron, monthly)               → per-insurer plan discovery
+   └─ SQLite (better-sqlite3)                     → analyses · insurers · plans · crawl_jobs
 ```
+
+> **Note on the data source:** the customer spec referenced Gemini; this build
+> uses **Claude with the server-side `web_search` tool** for grounded, cited
+> analysis. The analysis layer (`server/src/claude.ts`) is isolated behind
+> `analyze()` / `discoverPlans()` / `translateResult()`, so the provider can be
+> swapped without touching the routes or UI.
 
 - **UI** — `src/` : React + Vite SPA. The PIN code auto-fills city/state/tier,
   a segmented control picks the family, and policies drag-drop in. A **Recent
@@ -97,6 +127,32 @@ Open the frontend URL. Without a backend key the app still runs in **offline
 mode**: it shows the deterministic sum-insured estimate and a curated policy
 shortlist (no live premiums or uploaded-policy review).
 
+## Admin console
+
+Open `/#/admin` and sign in (defaults from the spec, override via env):
+
+| | |
+| --- | --- |
+| Username | `prafulgurav` |
+| Password | `Bajaj@123` |
+
+Set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `server/.env` to change them. From the
+console you can add/edit/remove insurers (name, website, type), activate/deactivate
+them, **run the monthly crawl on demand** with live progress, and see stats:
+insurers by type, plans catalogued, analyses run, and last-run details.
+
+## Monthly data pipeline
+
+On first boot the DB is **seeded** from the IRDAI directories
+([health](https://old.irdai.gov.in/ADMINCMS/cms/NormalData_Layout.aspx?page=PageNo264&mid=3.2.10),
+[life](https://old.irdai.gov.in/ADMINCMS/cms/NormalData_Layout.aspx?page=PageNo129&mid=3.1.9)).
+A **`node-cron`** job (default `0 3 1 * *` — 03:00 on the 1st) then walks every
+active insurer, uses Claude + web search to discover its current retail plans
+(inclusions, exclusions, sum-insured options, source URL) and upserts them into
+`plans`. Progress is tracked in `crawl_jobs`; admins can also trigger it manually.
+Tune with `CRAWL_CRON`, `CRAWL_SCHEDULE_ENABLED`, `CRAWL_DELAY_MS`,
+`CRAWL_MAX_INSURERS` (see `server/.env.example`).
+
 ## Build
 
 ```bash
@@ -106,15 +162,43 @@ npm run build             # type-checks + builds to dist/
 cd server && npm run build   # type-checks + builds to server/dist/
 ```
 
+## Deploy to Google Cloud Run
+
+The included multi-stage `Dockerfile` builds the SPA and API into one image that
+serves both from a single origin (API on `/api/*`, SPA everywhere else) and
+listens on `$PORT`.
+
+```bash
+gcloud run deploy knowmypolicy \
+  --source . \
+  --region asia-south1 \
+  --allow-unauthenticated \
+  --set-env-vars ANTHROPIC_API_KEY=sk-ant-...,ADMIN_PASSWORD=change-me
+```
+
+> SQLite is stored on the container's ephemeral disk, so catalogue/analysis data
+> resets on each new revision/instance. For durable, multi-instance storage,
+> mount a volume for `DB_PATH` (e.g. a Cloud Run volume / GCS FUSE) or migrate
+> the stores in `server/src/*` to Cloud SQL. Run with `--min-instances=1` so the
+> monthly cron reliably fires.
+
 ## Key files
 
 | Path | Role |
 | --- | --- |
-| `server/src/claude.ts` | Claude + `web_search` agent, prompts, PDF/image input, JSON parsing |
-| `server/src/db.ts` | SQLite schema + save/list/get queries |
-| `server/src/index.ts` | Express routes: `/api/analyze`, `/api/estimate`, `/api/analyses` |
+| `server/src/claude.ts` | Claude + `web_search`: `analyze()`, `discoverPlans()`, `translateResult()` |
+| `server/src/db.ts` | SQLite connection + analyses save/list/get |
+| `server/src/catalog.ts` | Insurers · plans · crawl_jobs schema + queries + stats |
+| `server/src/crawler.ts` | Monthly crawl orchestration + progress tracking |
+| `server/src/insurersSeed.ts` | IRDAI health & life insurer seed list |
+| `server/src/auth.ts` | Admin login (RBAC) + bearer-token middleware |
+| `server/src/index.ts` | Express routes: customer, `/api/translate`, `/api/admin/*`, cron, SPA serving |
 | `server/src/domain.ts` | Deterministic sum-assured heuristic (anchors the AI) |
-| `src/lib/api.ts` | Frontend client for the backend |
+| `src/App.tsx` · `src/lib/router.ts` | Hash router shell + top nav + language switcher |
+| `src/pages/` | `Landing.tsx` · `Analyze.tsx` · `Admin.tsx` |
+| `src/lib/i18n.tsx` | Vernacular UI strings + language context |
+| `src/components/Share.tsx` | WhatsApp / email / copy sharing |
+| `src/lib/api.ts` | Frontend client (customer + admin + translate) |
 | `src/lib/sumAssured.ts` | Same heuristic on the client for the instant estimate |
 | `src/data/policies.ts` | Curated Indian insurer snapshot (offline fallback) |
 

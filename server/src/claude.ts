@@ -193,6 +193,120 @@ async function runAgent(
   return { text: finalText, sources: [...sourcesMap.values()] };
 }
 
+// ---------------------------------------------------------------------------
+// Catalogue crawl: discover an insurer's retail plans with inclusions/exclusions
+// from its website via live web search. Used by the monthly crawl job.
+// ---------------------------------------------------------------------------
+
+export interface DiscoveredPlan {
+  planName: string;
+  category?: string;
+  sumOptions?: string;
+  inclusions: string[];
+  exclusions: string[];
+  highlights: string[];
+  sourceUrl?: string;
+}
+
+const CRAWL_SYSTEM = `You are a data-extraction agent building a catalogue of Indian retail insurance products for an IRDAI-regulated market comparison tool. You use web_search to read the insurer's own website and reputable brochures, and you return STRICT JSON only — no prose, no markdown, no code fences. Never invent plans or features; only include products you can actually find. Amounts are in Indian Rupees (use "lakh"/"crore").`;
+
+export async function discoverPlans(insurer: {
+  name: string;
+  type: string;
+  website: string;
+}): Promise<{ plans: DiscoveredPlan[]; sources: GroundingSource[] }> {
+  if (!hasApiKey()) throw new Error('No ANTHROPIC_API_KEY configured.');
+
+  const productWord =
+    insurer.type === 'life' ? 'life-insurance (term / ULIP / endowment / savings)' : 'health-insurance (mediclaim / family floater / top-up)';
+
+  const instruction = `Insurer: ${insurer.name}
+Website: ${insurer.website}
+Product line: ${insurer.type}
+
+Use web_search to find the CURRENT retail ${productWord} plans this insurer actively sells in India (2025–2026). Read the insurer's own site and brochures where possible.
+
+For EACH plan (up to 8 of the most prominent retail plans), extract:
+- planName: the exact marketed plan name
+- category: short type label (e.g. "Family floater", "Term", "ULIP", "Super top-up", "Senior citizen")
+- sumOptions: available sum insured / sum assured range (e.g. "5–100 lakh")
+- inclusions: 4–7 concrete things covered / key benefits
+- exclusions: 3–5 key exclusions, sub-limits or waiting periods
+- highlights: 2–4 standout selling points
+- sourceUrl: the best URL you used for this plan
+
+Return STRICT JSON with EXACTLY this shape (no other keys):
+{ "plans": [ { "planName": "...", "category": "...", "sumOptions": "...", "inclusions": ["..."], "exclusions": ["..."], "highlights": ["..."], "sourceUrl": "https://..." } ] }
+If you cannot find real plans for this insurer, return { "plans": [] }.`;
+
+  const { text, sources } = await runAgent(CRAWL_SYSTEM, [
+    { type: 'text', text: instruction },
+  ]);
+  if (!text) return { plans: [], sources };
+  try {
+    const parsed = extractJson<{ plans: DiscoveredPlan[] }>(text);
+    const plans = Array.isArray(parsed.plans) ? parsed.plans : [];
+    return { plans, sources };
+  } catch {
+    return { plans: [], sources };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Vernacular translation: translate a finished report (JSON) into an Indian
+// language, preserving the JSON shape so the same UI renders it.
+// ---------------------------------------------------------------------------
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  hi: 'Hindi (हिन्दी)',
+  mr: 'Marathi (मराठी)',
+  ta: 'Tamil (தமிழ்)',
+  te: 'Telugu (తెలుగు)',
+  bn: 'Bengali (বাংলা)',
+  gu: 'Gujarati (ગુજરાતી)',
+  kn: 'Kannada (ಕನ್ನಡ)',
+  ml: 'Malayalam (മലയാളം)',
+  pa: 'Punjabi (ਪੰਜਾਬੀ)',
+  en: 'English',
+};
+
+export function supportedLanguages(): Array<{ code: string; name: string }> {
+  return Object.entries(LANGUAGE_NAMES).map(([code, name]) => ({ code, name }));
+}
+
+export async function translateResult(
+  result: AnalysisResult,
+  lang: string
+): Promise<AnalysisResult> {
+  if (lang === 'en' || !LANGUAGE_NAMES[lang]) return result;
+  if (!hasApiKey()) throw new Error('No ANTHROPIC_API_KEY configured.');
+
+  const ai = getClient();
+  const system = `You are a professional translator for Indian insurance content. Translate all human-readable STRING VALUES of the given JSON into ${LANGUAGE_NAMES[lang]}. Rules:
+- Keep the JSON structure, all keys, arrays and the "kind"/"verdict" enum values EXACTLY as-is (do not translate keys or enum tokens like "recommendation", "review", "adequate", "underinsured", "overinsured", "unclear").
+- Keep insurer names, plan names, numbers, ₹ amounts, "lakh"/"crore" and URLs unchanged.
+- Return ONLY the translated JSON. No markdown, no commentary, no code fences.`;
+
+  const msg = await ai.messages.create({
+    model: MODEL,
+    max_tokens: 8000,
+    system,
+    messages: [{ role: 'user', content: JSON.stringify(result) }],
+  });
+  const text = msg.content
+    .map((b) => (b.type === 'text' ? b.text : ''))
+    .join('')
+    .trim();
+  if (!text) return result;
+  try {
+    const parsed = extractJson<AnalysisResult>(text);
+    // Guard: preserve the discriminant if the model dropped/changed it.
+    return { ...parsed, kind: result.kind } as AnalysisResult;
+  } catch {
+    return result;
+  }
+}
+
 export async function analyze(
   profile: CustomerProfile,
   estimate: SumAssuredEstimate,

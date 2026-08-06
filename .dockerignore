@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/data
+**/*.db
+**/*.db-shm
+**/*.db-wal
+.git
+.gitignore
+.env
+.env.*
+**/.env
+**/.env.*
+npm-debug.log*
+*.local
+.vscode
+.DS_Store
+README.md
