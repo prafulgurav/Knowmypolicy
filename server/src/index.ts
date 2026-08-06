@@ -13,7 +13,7 @@ import {
   hasApiKey,
   translateResult,
   supportedLanguages,
-} from './claude.js';
+} from './gemini.js';
 import { getAnalysis, listAnalyses, saveAnalysis } from './db.js';
 import {
   seedInsurers,
@@ -108,7 +108,7 @@ app.post('/api/estimate', (req, res) => {
   res.json({ estimate: estimateSumAssured(profile) });
 });
 
-// Full analysis via Claude + web search; persisted to SQLite.
+// Full analysis via Gemini + Google Search; persisted to SQLite.
 app.post('/api/analyze', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const profile = validateProfile(body.profile);
@@ -120,7 +120,7 @@ app.post('/api/analyze', async (req, res) => {
   if (!hasApiKey()) {
     return res.status(503).json({
       error:
-        'Live analysis is not configured on the server. Add ANTHROPIC_API_KEY to server/.env.',
+        'Live analysis is not configured on the server. Add GEMINI_API_KEY to server/.env.',
       estimate,
     });
   }
@@ -156,7 +156,7 @@ app.post('/api/translate', async (req, res) => {
   }
   if (!lang) return res.status(400).json({ error: 'A target language is required.' });
   if (!hasApiKey()) {
-    return res.status(503).json({ error: 'Translation needs ANTHROPIC_API_KEY on the server.' });
+    return res.status(503).json({ error: 'Translation needs GEMINI_API_KEY on the server.' });
   }
   try {
     const translated = await translateResult(result, lang);
@@ -263,7 +263,7 @@ app.post('/api/admin/crawl/run', requireAdmin, async (_req, res) => {
   if (!hasApiKey()) {
     return res
       .status(503)
-      .json({ error: 'Crawling needs ANTHROPIC_API_KEY configured on the server.' });
+      .json({ error: 'Crawling needs GEMINI_API_KEY configured on the server.' });
   }
   try {
     const jobId = await runCrawl('manual');

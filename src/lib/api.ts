@@ -7,7 +7,7 @@ import type {
 } from '@/types';
 
 // The frontend talks to its own backend (see /server), which holds the
-// Anthropic key and calls Claude with web search. In dev, Vite proxies /api to
+// Gemini key and calls Gemini with Google Search. In dev, Vite proxies /api to
 // the backend; in production, serve the built SPA behind the same origin.
 const BASE = import.meta.env.VITE_API_BASE ?? '';
 

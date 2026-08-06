@@ -1,7 +1,7 @@
 // Monthly crawl job: walk every active insurer, discover its retail plans via
-// Claude + web search, and store them. Progress is tracked in crawl_jobs so the
+// Gemini + Google Search, and store them. Progress is tracked in crawl_jobs so the
 // Admin console can show live status, last run, sites crawled and plan counts.
-import { discoverPlans, hasApiKey } from './claude.js';
+import { discoverPlans, hasApiKey } from './gemini.js';
 import {
   listInsurers,
   savePlans,
@@ -43,7 +43,7 @@ export async function runCrawl(
 ): Promise<number> {
   if (!hasApiKey()) {
     throw new Error(
-      'Cannot crawl: ANTHROPIC_API_KEY is not configured on the server.'
+      'Cannot crawl: GEMINI_API_KEY is not configured on the server.'
     );
   }
   const existing = getRunningJob();

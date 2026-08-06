@@ -3,10 +3,10 @@
 A full-stack app that helps Indian customers find the **right sum insured** and
 the **best insurance policy** for their family across the whole IRDAI-registered
 market (health & life). The customer either uploads their existing policy or
-fills in a few details, and the app uses **Claude (`claude-opus-4-8`) with live
-web search** to produce a grounded, personalised report — readable **in their
-own language** and shareable on **WhatsApp / email**. Every report is saved so
-it can be reopened later.
+fills in a few details, and the app uses **Google Gemini (`gemini-2.5-flash`)
+with Google Search grounding** to produce a grounded, personalised report —
+readable **in their own language** and shareable on **WhatsApp / email**. Every
+report is saved so it can be reopened later.
 
 It ships with a modern **landing page**, an **admin console** (RBAC) to manage
 the insurer directory, and a **monthly crawl job** that refreshes each insurer's
@@ -26,7 +26,7 @@ plan catalogue (inclusions, exclusions, sum-insured options) from their website.
   last-run stats: websites crawled and plans catalogued.
 - **Monthly data pipeline** — seeded from the IRDAI health & life insurer
   directories, then refreshed monthly via a cron job that discovers each
-  insurer's plans with Claude + web search.
+  insurer's plans with Gemini + Google Search grounding.
 
 ## Architecture (UI · API · Database)
 
@@ -35,25 +35,23 @@ Browser (React + Vite SPA)  — landing · analyze · admin, hash-routed, i18n
    │  POST /api/analyze  (profile + optional policy file as base64)
    │  POST /api/translate · GET /api/public/stats · /api/admin/* (bearer token)
    ▼
-Backend (Node + Express + TypeScript)   ← the Anthropic key lives ONLY here
-   ├─ Claude claude-opus-4-8 + web_search tool   → grounded analysis + sources
-   │   (reads the uploaded policy PDF/image as a native document/image block)
+Backend (Node + Express + TypeScript)   ← the Gemini key lives ONLY here
+   ├─ Gemini gemini-2.5-flash + Google Search   → grounded analysis + sources
+   │   (reads the uploaded policy PDF/image as native inline data)
    ├─ Crawler (node-cron, monthly)               → per-insurer plan discovery
    └─ SQLite (better-sqlite3)                     → analyses · insurers · plans · crawl_jobs
 ```
 
-> **Note on the data source:** the customer spec referenced Gemini; this build
-> uses **Claude with the server-side `web_search` tool** for grounded, cited
-> analysis. The analysis layer (`server/src/claude.ts`) is isolated behind
-> `analyze()` / `discoverPlans()` / `translateResult()`, so the provider can be
-> swapped without touching the routes or UI.
+> **Note on the AI layer:** the analysis layer (`server/src/gemini.ts`) is
+> isolated behind `analyze()` / `discoverPlans()` / `translateResult()`, so the
+> model provider can be swapped without touching the routes or UI.
 
 - **UI** — `src/` : React + Vite SPA. The PIN code auto-fills city/state/tier,
   a segmented control picks the family, and policies drag-drop in. A **Recent
   reports** sidebar lists saved analyses and reopens them.
-- **API** — `server/` : Express + TypeScript. Holds `ANTHROPIC_API_KEY`, calls
-  Claude with the server-side `web_search` tool (handling the `pause_turn`
-  resume loop), reads uploaded PDFs/images, and returns strict JSON + sources.
+- **API** — `server/` : Express + TypeScript. Holds `GEMINI_API_KEY`, calls
+  Gemini with Google Search grounding, reads uploaded PDFs/images as inline
+  data, and returns strict JSON + grounding sources.
 - **Database** — SQLite via `better-sqlite3`. Stores each customer profile, the
   deterministic estimate, the AI result, and the grounding sources; exposes
   `GET /api/analyses` and `GET /api/analyses/:id`.
@@ -80,7 +78,7 @@ customer's city**, cross-checked against income (`src/lib/sumAssured.ts` /
    high earners) so a long illness doesn't erode savings.
 
 `recommended = round-to-band( max(medicalNeed, incomeNeed) )`, and the report
-explains which factor drove the number. With live analysis, Claude searches the
+explains which factor drove the number. With live analysis, Gemini searches the
 customer's specific city's treatment costs to refine it further.
 
 **1. If a policy IS uploaded — a full review**
@@ -110,11 +108,11 @@ the report.
 ```bash
 cd server
 npm install
-cp .env.example .env      # then set ANTHROPIC_API_KEY=sk-ant-...
+cp .env.example .env      # then set GEMINI_API_KEY=your-gemini-api-key
 npm run dev               # http://localhost:8787
 ```
 
-Get an Anthropic API key from <https://console.anthropic.com>.
+Get a Google Gemini API key from <https://aistudio.google.com/apikey>.
 
 ### 2. Frontend (in a second terminal)
 
@@ -147,7 +145,7 @@ On first boot the DB is **seeded** from the IRDAI directories
 ([health](https://old.irdai.gov.in/ADMINCMS/cms/NormalData_Layout.aspx?page=PageNo264&mid=3.2.10),
 [life](https://old.irdai.gov.in/ADMINCMS/cms/NormalData_Layout.aspx?page=PageNo129&mid=3.1.9)).
 A **`node-cron`** job (default `0 3 1 * *` — 03:00 on the 1st) then walks every
-active insurer, uses Claude + web search to discover its current retail plans
+active insurer, uses Gemini + Google Search to discover its current retail plans
 (inclusions, exclusions, sum-insured options, source URL) and upserts them into
 `plans`. Progress is tracked in `crawl_jobs`; admins can also trigger it manually.
 Tune with `CRAWL_CRON`, `CRAWL_SCHEDULE_ENABLED`, `CRAWL_DELAY_MS`,
@@ -173,7 +171,7 @@ gcloud run deploy knowmypolicy \
   --source . \
   --region asia-south1 \
   --allow-unauthenticated \
-  --set-env-vars ANTHROPIC_API_KEY=sk-ant-...,ADMIN_PASSWORD=change-me
+  --set-env-vars GEMINI_API_KEY=your-gemini-api-key,ADMIN_PASSWORD=change-me
 ```
 
 > SQLite is stored on the container's ephemeral disk, so catalogue/analysis data
@@ -186,7 +184,7 @@ gcloud run deploy knowmypolicy \
 
 | Path | Role |
 | --- | --- |
-| `server/src/claude.ts` | Claude + `web_search`: `analyze()`, `discoverPlans()`, `translateResult()` |
+| `server/src/gemini.ts` | Gemini + Google Search: `analyze()`, `discoverPlans()`, `translateResult()` |
 | `server/src/db.ts` | SQLite connection + analyses save/list/get |
 | `server/src/catalog.ts` | Insurers · plans · crawl_jobs schema + queries + stats |
 | `server/src/crawler.ts` | Monthly crawl orchestration + progress tracking |
@@ -204,7 +202,7 @@ gcloud run deploy knowmypolicy \
 
 ## Security note
 
-The Anthropic key never reaches the browser — it lives on the backend, and the
+The Gemini key never reaches the browser — it lives on the backend, and the
 frontend only calls `/api`. For production, deploy the API behind HTTPS and put
 the SPA and API on the same origin (or set `VITE_API_BASE`).
 

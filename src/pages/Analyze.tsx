@@ -61,7 +61,7 @@ export default function Analyze() {
         setView({
           stage: 'error',
           message:
-            'Reviewing an uploaded policy needs the backend configured with ANTHROPIC_API_KEY. Add it to server/.env and restart the server, or continue without uploading for an offline recommendation.',
+            'Reviewing an uploaded policy needs the backend configured with GEMINI_API_KEY. Add it to server/.env and restart the server, or continue without uploading for an offline recommendation.',
         });
         return;
       }
@@ -143,7 +143,7 @@ export default function Analyze() {
           {aiConfigured === false && (
             <div className="banner warn">
               Backend is in <strong>offline mode</strong> — showing a transparent estimate
-              from curated data. Set <code>ANTHROPIC_API_KEY</code> on the server to unlock
+              from curated data. Set <code>GEMINI_API_KEY</code> on the server to unlock
               live premiums, a tailored top-5, and uploaded-policy review.
             </div>
           )}
@@ -269,7 +269,7 @@ function ResultView({
       {offline && (
         <div className="banner warn">
           Offline estimate (backend AI not configured). Premiums and a tailored top-5 need{' '}
-          <code>ANTHROPIC_API_KEY</code> on the server.
+          <code>GEMINI_API_KEY</code> on the server.
         </div>
       )}
       <div className="result-toolbar">

@@ -65,8 +65,8 @@ function Shell() {
       <footer className="site">
         KnowMyPolicy gives educational estimates, not financial advice. Always verify features
         and premiums on the insurer’s brochure and consult a licensed advisor before buying. ·
-        Data across IRDAI-registered insurers, refreshed monthly · Powered by Claude with web
-        search.
+        Data across IRDAI-registered insurers, refreshed monthly · Powered by Google Gemini
+        with grounded search.
       </footer>
     </div>
   );

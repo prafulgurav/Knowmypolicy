@@ -151,7 +151,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
       {!aiConfigured && (
         <div className="banner warn">
-          <code>ANTHROPIC_API_KEY</code> is not set on the server — the monthly crawl and
+          <code>GEMINI_API_KEY</code> is not set on the server — the monthly crawl and
           analysis are disabled until it is configured.
         </div>
       )}

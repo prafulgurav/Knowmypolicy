@@ -22,7 +22,7 @@ export function buildOfflineRecommendation(
       )}–${formatLakhs(estimate.maxLakhs)})`,
       reasoning: `${estimate.reasons.join(' ')} This is an offline estimate for a ${tierLabel(
         profile.tier
-      )} location; configure ANTHROPIC_API_KEY on the backend to get live premiums and a tailored top-5.`,
+      )} location; configure GEMINI_API_KEY on the backend to get live premiums and a tailored top-5.`,
     },
     topPolicies: TOP_INDIAN_POLICIES.slice(0, 5).map((p) => ({
       ...p,

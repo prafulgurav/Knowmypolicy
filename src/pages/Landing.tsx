@@ -22,7 +22,7 @@ const FEATURES = [
   {
     icon: '🧠',
     title: 'Grounded AI analysis',
-    body: 'Claude with live web search grounds every claim in current brochures and policy wordings — with sources you can click.',
+    body: 'Google Gemini with grounded search backs every claim with current brochures and policy wordings — with sources you can click.',
   },
   {
     icon: '🌐',
