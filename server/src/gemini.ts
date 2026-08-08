@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenAI } from '@google/genai';
 import type {
   AnalysisResult,
   CustomerProfile,
@@ -11,24 +11,25 @@ import type {
 import { FAMILY_LABELS } from './types.js';
 import { ageFromDob, formatLakhs, tierLabel } from './domain.js';
 
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-opus-4-8';
-const MAX_WEB_SEARCHES = Number(process.env.MAX_WEB_SEARCHES || 8);
-const MAX_TURNS = 6; // resume budget for the server-side web-search loop
+const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
 export function hasApiKey(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY);
+  return Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
 }
 
-let client: Anthropic | null = null;
-function getClient(): Anthropic {
-  if (!client) client = new Anthropic(); // reads ANTHROPIC_API_KEY
+let client: GoogleGenAI | null = null;
+function getClient(): GoogleGenAI {
+  if (!client) {
+    const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+    client = new GoogleGenAI({ apiKey });
+  }
   return client;
 }
 
 const SYSTEM_INSTRUCTION = `You are a senior health-insurance advisor specialising in the INDIAN retail health-insurance market (IRDAI-regulated insurers). You help ordinary customers understand the right sum insured and choose the best mediclaim / family-floater policy.
 
 Rules:
-- Use the web_search tool to ground every factual claim (plan features, waiting periods, premiums, sub-limits) in current information from insurer brochures, policy wordings and reputable aggregators (PolicyBazaar, Ditto, insurer sites). Prefer 2025–2026 data.
+- Use Google Search grounding to base every factual claim (plan features, waiting periods, premiums, sub-limits) on current information from insurer brochures, policy wordings and reputable aggregators (PolicyBazaar, Ditto, insurer sites). Prefer 2025–2026 data.
 - All amounts are in Indian Rupees. Use "lakh" and "crore" and the ₹ symbol. Premiums must be realistic annual premiums for the given family and city.
 - Be specific and name real insurers and plan names sold in India today.
 - Premiums vary a lot, so give a realistic RANGE and note it's indicative.
@@ -94,39 +95,21 @@ function extractJson<T>(raw: string): T {
   return JSON.parse(text) as T;
 }
 
-type UserBlock =
-  | { type: 'text'; text: string }
-  | {
-      type: 'document';
-      source: { type: 'base64'; media_type: 'application/pdf'; data: string };
-    }
-  | {
-      type: 'image';
-      source: {
-        type: 'base64';
-        media_type: 'image/png' | 'image/jpeg' | 'image/webp';
-        data: string;
-      };
-    };
+// A Gemini content part: text or inline base64 data (PDF / image).
+type Part =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
 
-function policyToBlock(policy: UploadedPolicy): UserBlock | null {
-  if (policy.mimeType === 'application/pdf') {
-    return {
-      type: 'document',
-      source: { type: 'base64', media_type: 'application/pdf', data: policy.base64Data },
-    };
-  }
-  if (['image/png', 'image/jpeg', 'image/webp'].includes(policy.mimeType)) {
-    return {
-      type: 'image',
-      source: {
-        type: 'base64',
-        media_type: policy.mimeType as 'image/png' | 'image/jpeg' | 'image/webp',
-        data: policy.base64Data,
-      },
-    };
-  }
-  return null;
+const SUPPORTED_DOC_MIME = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
+function policyToPart(policy: UploadedPolicy): Part | null {
+  if (!SUPPORTED_DOC_MIME.has(policy.mimeType)) return null;
+  return { inlineData: { mimeType: policy.mimeType, data: policy.base64Data } };
 }
 
 export interface AnalyzeResponse {
@@ -135,62 +118,153 @@ export interface AnalyzeResponse {
 }
 
 /**
- * Run the Claude agent with the server-side web_search tool, handling the
- * pause_turn resume loop, and return the final text + grounding sources.
+ * Call Gemini with Google Search grounding and return the final text plus the
+ * grounding sources it cited. Gemini performs the search loop internally, so
+ * this is a single request (no pause/resume plumbing needed).
  */
-async function runAgent(
+async function runGrounded(
   system: string,
-  content: UserBlock[]
+  parts: Part[]
 ): Promise<{ text: string; sources: GroundingSource[] }> {
   const ai = getClient();
-  const messages: Anthropic.MessageParam[] = [
-    { role: 'user', content: content as unknown as Anthropic.ContentBlockParam[] },
-  ];
+  const response = await ai.models.generateContent({
+    model: MODEL,
+    contents: [{ role: 'user', parts }],
+    config: {
+      systemInstruction: system,
+      // Google Search grounding cannot be combined with responseMimeType JSON,
+      // so we instruct JSON in the prompt and parse it out of the text.
+      tools: [{ googleSearch: {} }],
+      temperature: 0.4,
+      maxOutputTokens: 8192,
+    },
+  });
+
+  const text = response.text ?? '';
   const sourcesMap = new Map<string, GroundingSource>();
-  let finalText = '';
-
-  for (let turn = 0; turn < MAX_TURNS; turn++) {
-    const stream = ai.messages.stream({
-      model: MODEL,
-      max_tokens: 8000,
-      system,
-      thinking: { type: 'adaptive' },
-      tools: [
-        { type: 'web_search_20260209', name: 'web_search', max_uses: MAX_WEB_SEARCHES },
-      ],
-      messages,
-    });
-    const msg = await stream.finalMessage();
-
-    let turnText = '';
-    for (const block of msg.content as unknown as Array<Record<string, unknown>>) {
-      if (block.type === 'text' && typeof block.text === 'string') {
-        turnText += block.text;
-      }
-      // Collect grounding sources from web_search_tool_result blocks.
-      if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
-        for (const r of block.content as Array<Record<string, unknown>>) {
-          const uri = typeof r.url === 'string' ? r.url : undefined;
-          if (uri && !sourcesMap.has(uri)) {
-            sourcesMap.set(uri, {
-              uri,
-              title: typeof r.title === 'string' && r.title ? r.title : uri,
-            });
-          }
-        }
-      }
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  for (const c of chunks) {
+    const uri = c.web?.uri;
+    if (uri && !sourcesMap.has(uri)) {
+      sourcesMap.set(uri, { uri, title: c.web?.title || uri });
     }
-    if (turnText.trim()) finalText = turnText;
-
-    if (msg.stop_reason === 'pause_turn') {
-      // Server-side search loop paused; resend to continue where it left off.
-      messages.push({ role: 'assistant', content: msg.content });
-      continue;
-    }
-    break;
   }
+  return { text, sources: [...sourcesMap.values()] };
+}
 
-  return { text: finalText, sources: [...sourcesMap.values()] };
+// ---------------------------------------------------------------------------
+// Catalogue crawl: discover an insurer's retail plans with inclusions/exclusions
+// from its website via grounded search. Used by the monthly crawl job.
+// ---------------------------------------------------------------------------
+
+export interface DiscoveredPlan {
+  planName: string;
+  category?: string;
+  sumOptions?: string;
+  inclusions: string[];
+  exclusions: string[];
+  highlights: string[];
+  sourceUrl?: string;
+}
+
+const CRAWL_SYSTEM = `You are a data-extraction agent building a catalogue of Indian retail insurance products for an IRDAI-regulated market comparison tool. You use Google Search grounding to read the insurer's own website and reputable brochures, and you return STRICT JSON only — no prose, no markdown, no code fences. Never invent plans or features; only include products you can actually find. Amounts are in Indian Rupees (use "lakh"/"crore").`;
+
+export async function discoverPlans(insurer: {
+  name: string;
+  type: string;
+  website: string;
+}): Promise<{ plans: DiscoveredPlan[]; sources: GroundingSource[] }> {
+  if (!hasApiKey()) throw new Error('No GEMINI_API_KEY configured.');
+
+  const productWord =
+    insurer.type === 'life'
+      ? 'life-insurance (term / ULIP / endowment / savings)'
+      : 'health-insurance (mediclaim / family floater / top-up)';
+
+  const instruction = `Insurer: ${insurer.name}
+Website: ${insurer.website}
+Product line: ${insurer.type}
+
+Use Google Search to find the CURRENT retail ${productWord} plans this insurer actively sells in India (2025–2026). Read the insurer's own site and brochures where possible.
+
+For EACH plan (up to 8 of the most prominent retail plans), extract:
+- planName: the exact marketed plan name
+- category: short type label (e.g. "Family floater", "Term", "ULIP", "Super top-up", "Senior citizen")
+- sumOptions: available sum insured / sum assured range (e.g. "5–100 lakh")
+- inclusions: 4–7 concrete things covered / key benefits
+- exclusions: 3–5 key exclusions, sub-limits or waiting periods
+- highlights: 2–4 standout selling points
+- sourceUrl: the best URL you used for this plan
+
+Return STRICT JSON with EXACTLY this shape (no other keys):
+{ "plans": [ { "planName": "...", "category": "...", "sumOptions": "...", "inclusions": ["..."], "exclusions": ["..."], "highlights": ["..."], "sourceUrl": "https://..." } ] }
+If you cannot find real plans for this insurer, return { "plans": [] }.`;
+
+  const { text, sources } = await runGrounded(CRAWL_SYSTEM, [{ text: instruction }]);
+  if (!text) return { plans: [], sources };
+  try {
+    const parsed = extractJson<{ plans: DiscoveredPlan[] }>(text);
+    const plans = Array.isArray(parsed.plans) ? parsed.plans : [];
+    return { plans, sources };
+  } catch {
+    return { plans: [], sources };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Vernacular translation: translate a finished report (JSON) into an Indian
+// language, preserving the JSON shape so the same UI renders it.
+// ---------------------------------------------------------------------------
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  hi: 'Hindi (हिन्दी)',
+  mr: 'Marathi (मराठी)',
+  ta: 'Tamil (தமிழ்)',
+  te: 'Telugu (తెలుగు)',
+  bn: 'Bengali (বাংলা)',
+  gu: 'Gujarati (ગુજરાતી)',
+  kn: 'Kannada (ಕನ್ನಡ)',
+  ml: 'Malayalam (മലയാളം)',
+  pa: 'Punjabi (ਪੰਜਾਬੀ)',
+  en: 'English',
+};
+
+export function supportedLanguages(): Array<{ code: string; name: string }> {
+  return Object.entries(LANGUAGE_NAMES).map(([code, name]) => ({ code, name }));
+}
+
+export async function translateResult(
+  result: AnalysisResult,
+  lang: string
+): Promise<AnalysisResult> {
+  if (lang === 'en' || !LANGUAGE_NAMES[lang]) return result;
+  if (!hasApiKey()) throw new Error('No GEMINI_API_KEY configured.');
+
+  const ai = getClient();
+  const system = `You are a professional translator for Indian insurance content. Translate all human-readable STRING VALUES of the given JSON into ${LANGUAGE_NAMES[lang]}. Rules:
+- Keep the JSON structure, all keys, arrays and the "kind"/"verdict" enum values EXACTLY as-is (do not translate keys or enum tokens like "recommendation", "review", "adequate", "underinsured", "overinsured", "unclear").
+- Keep insurer names, plan names, numbers, ₹ amounts, "lakh"/"crore" and URLs unchanged.
+- Return ONLY the translated JSON.`;
+
+  const response = await ai.models.generateContent({
+    model: MODEL,
+    contents: [{ role: 'user', parts: [{ text: JSON.stringify(result) }] }],
+    config: {
+      systemInstruction: system,
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+      maxOutputTokens: 8192,
+    },
+  });
+  const text = (response.text ?? '').trim();
+  if (!text) return result;
+  try {
+    const parsed = extractJson<AnalysisResult>(text);
+    // Guard: preserve the discriminant if the model dropped/changed it.
+    return { ...parsed, kind: result.kind } as AnalysisResult;
+  } catch {
+    return result;
+  }
 }
 
 export async function analyze(
@@ -200,25 +274,25 @@ export async function analyze(
 ): Promise<AnalyzeResponse> {
   if (!hasApiKey()) {
     throw new Error(
-      'No ANTHROPIC_API_KEY configured on the server. Add it to server/.env to enable live analysis.'
+      'No GEMINI_API_KEY configured on the server. Add it to server/.env to enable live analysis.'
     );
   }
 
   const reviewing = Boolean(policy);
-  const content: UserBlock[] = [];
+  const parts: Part[] = [];
 
   if (policy) {
-    const block = policyToBlock(policy);
-    if (block) content.push(block);
+    const part = policyToPart(policy);
+    if (part) parts.push(part);
   }
 
   const instruction = reviewing
     ? `The customer UPLOADED their current health-insurance policy (attached). Read it, then analyse it for this customer.\n\n${profileBlock(profile, estimate)}\n\nTasks:\n1) Identify the policy and its current sum insured.\n2) State the RIGHT sum insured for this family and whether the current cover is adequate / under / over insured, and WHY.\n3) List what is genuinely GOOD about this policy.\n4) List GAPS: what's missing or weaker vs better policies in the market, naming the plans that do it better, with premium impact.\n5) Suggest 3-4 concrete ALTERNATIVE / complementary policies with details and premiums for this family.\n\n${REVIEW_SCHEMA}`
     : `The customer did NOT upload a policy. Recommend from scratch.\n\n${profileBlock(profile, estimate)}\n\nTasks:\n1) State the RIGHT sum insured for this family and WHY (city cost, family size, age, ~14% medical inflation in India).\n2) Recommend the TOP 5 health-insurance policies for THIS customer, best-first, with realistic premiums for this family & city, what's covered, what's NOT covered, and why each is among the best for them.\n\n${RECOMMENDATION_SCHEMA}`;
 
-  content.push({ type: 'text', text: instruction });
+  parts.push({ text: instruction });
 
-  const { text, sources } = await runAgent(SYSTEM_INSTRUCTION, content);
+  const { text, sources } = await runGrounded(SYSTEM_INSTRUCTION, parts);
   if (!text) throw new Error('The AI returned an empty response. Please try again.');
 
   if (reviewing) {

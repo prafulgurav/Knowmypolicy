@@ -11,6 +11,8 @@ import FileUpload from './FileUpload';
 interface Props {
   onSubmit: (profile: CustomerProfile, policy: UploadedPolicy | null) => void;
   disabled?: boolean;
+  // 'existing' → policy upload is shown and required; 'new' → upload hidden.
+  mode?: 'existing' | 'new';
 }
 
 type PinState =
@@ -19,7 +21,7 @@ type PinState =
   | { status: 'ok'; city: string; state: string; tier: CustomerProfile['tier'] }
   | { status: 'err'; message: string };
 
-export default function PolicyForm({ onSubmit, disabled }: Props) {
+export default function PolicyForm({ onSubmit, disabled, mode }: Props) {
   const [fullName, setFullName] = useState('');
   const [dob, setDob] = useState('');
   const [pincode, setPincode] = useState('');
@@ -67,11 +69,13 @@ export default function PolicyForm({ onSubmit, disabled }: Props) {
   }, [pincode]);
 
   const cityFilled = city.trim().length > 0;
+  const uploadOk = mode !== 'existing' || policy != null;
   const valid =
     fullName.trim().length > 1 &&
     /^\d{4}-\d{2}-\d{2}$/.test(dob) &&
     /^\d{6}$/.test(pincode) &&
-    cityFilled;
+    cityFilled &&
+    uploadOk;
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -217,13 +221,24 @@ export default function PolicyForm({ onSubmit, disabled }: Props) {
           </div>
         </div>
 
-        <div className="field full">
-          <label>
-            Upload existing policy{' '}
-            <span className="hint">— optional; we’ll review it in detail</span>
-          </label>
-          <FileUpload value={policy} onChange={setPolicy} />
-        </div>
+        {mode !== 'new' && (
+          <div className="field full">
+            <label>
+              Upload existing policy{' '}
+              <span className="hint">
+                {mode === 'existing'
+                  ? '— required so we can review it in detail'
+                  : '— optional; we’ll review it in detail'}
+              </span>
+            </label>
+            <FileUpload value={policy} onChange={setPolicy} />
+            {touched && mode === 'existing' && !policy && (
+              <span className="pin-status err">
+                Please upload your policy (PDF or image) to continue.
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="actions">

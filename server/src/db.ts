@@ -11,7 +11,9 @@ import type {
 const DB_PATH = resolve(process.env.DB_PATH || './data/knowmypolicy.db');
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
-const db = new Database(DB_PATH);
+// Single shared connection reused across all data modules (analyses, insurers,
+// plans, crawl jobs). Exported so other stores don't open a second handle.
+export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 
 db.exec(`
